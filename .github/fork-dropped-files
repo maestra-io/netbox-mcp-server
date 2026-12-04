@@ -1,0 +1,6 @@
+# Upstream (netboxlabs/netbox-mcp-server) workflows this fork does not run, deleted on purpose
+# (issues-maestra#1858, FORK.md "Third exception"). fork-upstream-sync.yml resolves an upstream
+# change to one of them (a modify/delete conflict) to the deletion.
+.github/workflows/docker-publish.yml
+.github/workflows/release-finalize.yml
+.github/workflows/release.yml
