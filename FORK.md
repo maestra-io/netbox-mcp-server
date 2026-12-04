@@ -25,6 +25,7 @@ upstream does not use:
 | `tests/test_write_tools.py`, `tests/test_access.py`, `tests/test_reason.py`, `tests/conftest.py` | their tests |
 | `FORK.md` | this file |
 | `.github/workflows/fork-*.yml` | fork automation |
+| `.github/fork-dropped-files` | upstream workflows deleted here (below) |
 
 No hunks in `server.py` or anywhere else (except the two exceptions below), so
 `git merge upstream/<tag>` reduces to fast-forwarding upstream's own files. A
@@ -56,7 +57,6 @@ in upstream files:
 | `uv.lock` | resolved through that index, so every URL is nora's |
 | `Dockerfile` | uv bind-mounted from `packages.maestra.io/ghcr/astral-sh/uv` instead of `pip install uv`; both `uv sync` steps read the BuildKit secret `PRIVATE_PACKAGES_TOKEN`; the `FROM` images are `packages.maestra.io/docker-hub/library/python` (same tag and digest) and the runtime `apk` runs through `nora-apk` |
 | `.github/workflows/test.yml`, `container-scan.yaml` | `maestra-io/github-actions/uv-nora` (OIDC token for nora), `uv sync --locked`; `container-scan` also has the nora docker credential helper for the base images, and scans with `maestra-io/github-actions/trivy-nora` instead of `aquasecurity/trivy-action` (same inputs; trivy and its DBs through nora) |
-| `.github/workflows/docker-publish.yml` | both `docker/setup-buildx-action` steps are `maestra-io/github-actions/setup-buildx` (BuildKit image from nora), `id-token: write` on `build`; an upstream bump of the setup-buildx pin conflicts there and resolves by keeping ours |
 
 They sit away from the lines upstream releases touch (version), except the two
 `FROM` lines: an upstream digest bump conflicts there and resolves by taking
@@ -76,6 +76,15 @@ deliberate divergences — the write tools are the point of the fork, and
 `write_tools.py` prints its enabled/disabled banner to stderr because
 registration happens before upstream's `main()` configures logging, the same
 exception upstream makes for its own pre-logging config errors.
+
+**Third exception: upstream workflows deleted** (zizmor findings, issues-maestra#1858).
+`docker-publish.yml` (Docker Hub `netboxlabs/netbox-mcp-server`; our image is built by
+`maestra-io/netbox`), `release.yml` and `release-finalize.yml` (upstream's release PR and
+GitHub Release) never ran here; they are listed in `.github/fork-dropped-files`. An upstream
+change to one is a modify/delete conflict, and `fork-upstream-sync.yml` resolves it to the
+deletion by itself (by hand: `git rm` the path). `test.yml` and `container-scan.yaml` also
+carry `persist-credentials: false` on their checkout: an upstream bump of the checkout pin
+conflicts there and resolves by taking upstream's pin and keeping the `with:`.
 
 ## Merging upstream
 

@@ -33,6 +33,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
+          persist-credentials: true # "Refresh dependencies" pushes the sync branch with them
 
       - name: Fetch upstream
         run: |
@@ -59,10 +60,12 @@ jobs:
 
       - name: Already merged?
         id: state
+        env:
+          REF: ${{ steps.pick.outputs.ref }}
         run: |
           set -euo pipefail
-          if git merge-base --is-ancestor "${{ steps.pick.outputs.ref }}" origin/main; then
-            echo "Nothing to do: ${{ steps.pick.outputs.ref }} is already in main."
+          if git merge-base --is-ancestor "$REF" origin/main; then
+            echo "Nothing to do: $REF is already in main."
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
@@ -82,28 +85,38 @@ jobs:
 
       - name: Merge upstream into a branch
         if: steps.state.outputs.needed == 'true'
+        env:
+          REF: ${{ steps.pick.outputs.ref }}
+          BRANCH: ${{ steps.pick.outputs.branch }}
         run: |
           set -euo pipefail
           git config user.name  'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git checkout -B "${{ steps.pick.outputs.branch }}" origin/main
-          if ! git merge --no-edit "${{ steps.pick.outputs.ref }}"; then
+          git checkout -B "$BRANCH" origin/main
+          if ! git merge --no-edit "$REF"; then
+            # Upstream files this fork deletes on purpose (.github/fork-dropped-files): an
+            # upstream change to one is a modify/delete conflict that resolves to the deletion.
+            { grep -v -e '^#' -e '^$' .github/fork-dropped-files || true; } | while IFS= read -r f; do
+              if [ -n "$(git ls-files --unmerged -- "$f")" ]; then git rm -q -- "$f"; fi
+            done
             conflicts="$(git diff --name-only --diff-filter=U)"
             # uv.lock is the one upstream file we also write (dependency
             # refresh for CVEs), and its conflict has a deterministic fix:
             # take upstream's, then regenerate. Anything else is a human's job.
-            if [ "$conflicts" = "uv.lock" ]; then
+            if [ -z "$conflicts" ]; then
+              git commit --no-edit
+            elif [ "$conflicts" = "uv.lock" ]; then
               echo "::notice::uv.lock conflicted - taking upstream's and regenerating"
               git checkout --theirs uv.lock
               uv lock --upgrade
               git add uv.lock
               git commit --no-edit
             else
-              echo "::error::Merge of ${{ steps.pick.outputs.ref }} conflicts."
+              echo "::error::Merge of $REF conflicts."
               echo "::error::Conflicting paths below. Fork code lives only in"
               echo "::error::src/netbox_mcp_server/writes/, tests/test_write_tools.py, FORK.md,"
               echo "::error::.github/workflows/fork-*, plus the nora hunks FORK.md lists"
-              echo "::error::(pyproject.toml index, Dockerfile, test.yml, container-scan.yaml, docker-publish.yml)."
+              echo "::error::(pyproject.toml index, Dockerfile, test.yml, container-scan.yaml)."
               echo "::error::A conflict elsewhere means that invariant was broken. Resolve locally."
               echo "$conflicts"
               exit 1
@@ -112,6 +125,8 @@ jobs:
 
       - name: Refresh dependencies
         if: steps.state.outputs.needed == 'true'
+        env:
+          BRANCH: ${{ steps.pick.outputs.branch }}
         # Upstream's release cadence is not our security cadence: a merge that
         # brings no dependency bump can still leave a fixable CVE in the image.
         run: |
@@ -123,7 +138,7 @@ jobs:
           else
             echo "uv.lock already current"
           fi
-          git push --force-with-lease origin "${{ steps.pick.outputs.branch }}"
+          git push --force-with-lease origin "$BRANCH"
 
       - name: Open PR
         if: steps.state.outputs.needed == 'true'
